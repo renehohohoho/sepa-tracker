@@ -410,7 +410,7 @@ button:focus-visible,[role="button"]:focus-visible,.pos-main:focus-visible{outli
 <!-- Cache buster: forces iOS Safari to reload from network, not disk cache -->
 <script>
 (function(){
-  var VER='4.3';
+  var VER='4.4';
   var stored=sessionStorage.getItem('sepa_ver');
   if(stored!==VER){
     sessionStorage.setItem('sepa_ver',VER);
@@ -767,7 +767,7 @@ lots = lots.filter(function(lot){
     entry:Number(lot.entry),
     shares:Number(lot.shares),
     stop:Number(lot.stop),
-    date:String(lot.date||new Date().toISOString().slice(0,10)),
+    date:String(lot.date||localToday()),
     notes:String(lot.notes||'')
   });
 });
@@ -820,6 +820,7 @@ function f2(n,d){ return Number(n).toFixed(d==null?2:d); }
 function money(n){ var a=Math.abs(Math.round(n)); return (n<0?'-$':'$')+a.toLocaleString(); }
 function ppct(n){ return (n>=0?'+':'')+f2(n,1)+'%'; }
 function pcol(n){ return n>0?'var(--green)':n<0?'var(--red)':'var(--muted)'; }
+function localToday(){ var d=new Date(); return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2); }
 function uid(){ return Date.now().toString(36)+Math.random().toString(36).slice(2,6); }
 function esc(v){
   return String(v==null?'':v).replace(/[&<>"']/g,function(ch){
@@ -986,16 +987,23 @@ function analyseVCP(ohlcv){
     for(var i=s;i<=e;i++){if(ohlcv[i].h>hi)hi=ohlcv[i].h;if(ohlcv[i].l<lo)lo=ohlcv[i].l;}
     return {hi:hi,lo:lo,drop:(hi-lo)/hi*100};
   }
-  var lb=Math.min(n,120),base=n-lb,ql=Math.floor(lb/4);
+  var lb=Math.min(n,252),base=n-lb,ql=Math.floor(lb/4);
   var q1=sr(base,base+ql-1),q2=sr(base+ql,base+2*ql-1);
   var q3=sr(base+2*ql,base+3*ql-1),q4=sr(base+3*ql,n-1);
   var t10=sr(n-10,n-1);
+  var t10pre=sr(Math.max(0,n-11),n-2); // 突破前的窄幅，不含今天
   var last=ohlcv[n-1],avg20=0;
   for(var i=n-21;i<n-1;i++) avg20+=ohlcv[i].v;
   avg20/=20;
   var volR=avg20>0?last.v/avg20:0;
   var rHi=-Infinity;
-  for(var i=n-21;i<n-1;i++) if(ohlcv[i].h>rHi) rHi=ohlcv[i].h;
+  for(var i=n-30;i<n-1;i++) if(ohlcv[i].h>rHi) rHi=ohlcv[i].h;
+  // 最近一個左右各 3 根確認過的 swing high（與掃描器相同）
+  for(var i=n-27;i<=n-5;i++){
+    var ok=true;
+    for(var k=1;k<=3;k++) if(ohlcv[i-k].h>ohlcv[i].h||ohlcv[i+k].h>ohlcv[i].h) ok=false;
+    if(ok) rHi=ohlcv[i].h;
+  }
 
   // MA50 / MA150 for trailing stop suggestion
   var ma50=0,ma150=0;
@@ -1004,13 +1012,14 @@ function analyseVCP(ohlcv){
   ma50=Math.round(ma50/n50*100)/100;
   for(var i=n-n150;i<n;i++) ma150+=ohlcv[i].c;
   ma150=Math.round(ma150/n150*100)/100;
-  var isBrk=last.c>rHi,isVol=volR>=1.5;
+  var closePos=last.h>last.l?(last.c-last.l)/(last.h-last.l):0.5;
+  var isBrk=last.c>rHi&&closePos>=0.6,isVol=volR>=1.5;
   var stage=0,note='';
   if(q1.drop>=12)                               {stage=1;note='大跌段 '+q1.drop.toFixed(1)+'%';}
   if(stage>=1&&q2.drop<q1.drop&&q2.drop>=5)    {stage=2;note=q1.drop.toFixed(1)+'%→'+q2.drop.toFixed(1)+'%';}
   if(stage>=2&&q3.drop<q2.drop&&q3.drop>=2)    {stage=3;note=q2.drop.toFixed(1)+'%→'+q3.drop.toFixed(1)+'%';}
   if(stage>=3&&t10.drop<=4.5)                   {stage=4;note='橫盤 '+t10.drop.toFixed(1)+'%';}
-  if(stage>=4&&isBrk&&isVol)                    {stage=5;note='突破 '+volR.toFixed(1)+'x量';}
+  if(stage>=3&&t10pre.drop<=4.5&&isBrk&&isVol)                    {stage=5;note='突破 '+volR.toFixed(1)+'x量';}
   return {stage:stage,status:note,q1:q1.drop,q2:q2.drop,q3:q3.drop,q4:q4.drop,
     t10:t10.drop,volR:volR,isBrk:isBrk,isVol:isVol,
     buyLow:rHi,buyHigh:rHi*1.02,rHi:rHi,
@@ -1192,6 +1201,23 @@ function vdcc(l,v,c){
 }
 // ══════════════════════════════════════════════════
 
+// 卡片徽章和分析框共用同一個判斷，避免兩邊講不同的話
+// 回傳 exit / t1 / t2 / t3 / run / hold / add / bear / novcp / watch
+function decideSignal(g,cur){
+  var pp=(cur-g.avgEntry)/g.avgEntry*100, sg=(cur-g.avgStop)/cur*100;
+  var phase=tpPhase[g.ticker]||0, due=pp>=60?3:pp>=40?2:pp>=20?1:0;
+  var vcp=vcpData[g.ticker];
+  if(cur<=g.avgStop) return 'exit';
+  if(due>phase) return 't'+(phase+1);
+  if(pp>=40) return 'run';
+  if(pp>=5&&(sg>=3||pp>=20)) return 'hold';
+  if(pp>=-2&&pp<5&&sg>=4){
+    if(marketState.spyAbove200!==true) return 'bear';
+    return (vcp&&vcp.stage>=4)?'add':'novcp';
+  }
+  return pp<0?'watch':'hold';
+}
+
 // ── SEPA Analysis ─────────────────────────────────
 function buildAnalysis(g, pd){
   var cur=pd.price;
@@ -1202,14 +1228,19 @@ function buildAnalysis(g, pd){
   var days=Math.round((Date.now()-new Date(g.firstDate).getTime())/86400000);
   var rangePos=(pd.high>pd.low)?Math.round((cur-pd.low)/(pd.high-pd.low)*100):50;
   var sig,sigCls,rationale;
-  if(cur<=g.avgStop){sig='🔴 立即出場';sigCls='exit';rationale='現價 $'+f2(cur)+' 已觸及加權停損 $'+f2(g.avgStop,2)+'。依 Minervini 紀律不問理由立即出場，保護本金優先。';}
-  else if(pp>=40){sig='🏆 超級強勢';sigCls='run';rationale='加權獲利 '+ppct(pp)+'，進入超級強勢區。停損提高至近期支撐，讓利潤繼續奔跑。';}
-  else if(pp>=20){sig='🟡 部分獲利';sigCls='trim';rationale='加權獲利 '+ppct(pp)+'，達 Minervini +20% 目標。出售 ⅓ 鎖利，停損移至成本+2%。';}
-  else if(pp>=5&&sg>=3){sig='🟢 趨勢持有';sigCls='hold';rationale='持倉健康，加權獲利 '+ppct(pp)+'，距停損 '+f2(sg,1)+'%。趨勢完好，繼續持有。';}
-  else if(pp>=-2&&pp<5&&sg>=4&&(vcpData[g.ticker]&&vcpData[g.ticker].stage>=4)){sig='🔵 可加碼';sigCls='add';rationale='接近進場點，距停損 '+f2(sg,1)+'%。VCP 已達第'+vcpData[g.ticker].stage+'階段，突破+量能≥1.5x 確認後可加碼。';}
-  else if(pp>=-2&&pp<5&&sg>=4){sig='⚪ 觀察中';sigCls='watch';rationale='接近進場點，距停損 '+f2(sg,1)+'%，但 VCP 尚未到位，觀察形態發展。';}
-  else if(pp<0&&cur>g.avgStop){sig='⚪ 觀察中';sigCls='watch';rationale='小幅虧損（'+ppct(pp)+'），在停損上方 '+f2(sg,1)+'%。觀察量能和均線，若繼續走弱準備出場。';}
-  else{sig='🟢 正常持有';sigCls='hold';rationale='持倉正常，繼續追蹤技術面發展。';}
+  var why={
+    exit:['🔴 立即出場','exit','現價 $'+f2(cur,2)+' 已觸及加權停損 $'+f2(g.avgStop,2)+'。依 Minervini 紀律立即出場，保護本金優先。'],
+    t1:['🟡 執行 T1','trim','加權獲利 '+ppct(pp)+'，已達 +20%。出售 ⅓ 鎖利，停損移至成本+2%。'],
+    t2:['🟡 執行 T2','trim','加權獲利 '+ppct(pp)+'，已達 +40%。再出 ⅓，停損移至 +20%。'],
+    t3:['🟡 執行 T3','trim','加權獲利 '+ppct(pp)+'，已達 +60%。剩餘部位出場。'],
+    run:['🏆 超級強勢','run','加權獲利 '+ppct(pp)+'，該出的批次都已執行。停損緊跟近期支撐，讓利潤繼續奔跑。'],
+    hold:['🟢 趨勢持有','hold','加權損益 '+ppct(pp)+'，距停損 '+f2(sg,1)+'%。繼續持有，等下一個分批目標。'],
+    add:['🔵 可加碼','add','接近進場點，距停損 '+f2(sg,1)+'%。VCP 已達第 4 階段以上，突破+量能≥1.5x 確認後可加碼。'],
+    bear:['⚪ 不加碼','watch','接近進場點，但大盤'+(marketState.spyAbove200===false?'低於 200MA':'狀態還沒取得')+'，依規則不加碼。'],
+    novcp:['⚪ 觀察中','watch','接近進場點，距停損 '+f2(sg,1)+'%，但 VCP 尚未到位，觀察形態發展。'],
+    watch:['⚪ 觀察中','watch','小幅虧損（'+ppct(pp)+'），在停損上方 '+f2(sg,1)+'%。若繼續走弱準備出場。']
+  }[decideSignal(g,cur)];
+  sig=why[0];sigCls=why[1];rationale=why[2];
   return {sig:sig,sigCls:sigCls,rationale:rationale,rv:rv,ml:ml,days:days,sg:sg,pp:pp,rangePos:rangePos};
 }
 
@@ -1472,18 +1503,12 @@ function renderCard(card, g){
 
   var bkey='watch',bicon='⏳',blabel='載入報價中…';
   if(cur){
-    var p2=pp||0,s2=sg||0;
-    var bearish = marketState.spyAbove200 === false;
-    if(cur<=g.avgStop){bkey='exit';bicon='🔴';blabel='立即出場';}
-    else if(p2>=40){bkey='run';bicon='🏆';blabel='讓利潤奔跑';}
-    else if(p2>=20){bkey='trim';bicon='🟡';blabel='出 ⅓ + 移停損';}
-    else if(p2>=5&&s2>=3){bkey='hold';bicon='🟢';blabel='持有';}
-    else if(p2>=-2&&p2<5&&s2>=4){
-      if(bearish){bkey='watch';bicon='⚪';blabel='空頭勿加碼';}
-      else{bkey='add';bicon='🔵';blabel='可考慮加碼';}
-    }
-    else if(p2<0&&cur>g.avgStop){bkey='watch';bicon='⚪';blabel='觀察中';}
-    else{bkey='hold';bicon='🟢';blabel='持有';}
+    var badge={
+      exit:['exit','🔴','立即出場'],t1:['trim','🟡','T1 出 ⅓ + 移停損'],t2:['trim','🟡','T2 再出 ⅓'],t3:['trim','🟡','T3 出清'],
+      run:['run','🏆','讓利潤奔跑'],hold:['hold','🟢','持有'],add:['add','🔵','可考慮加碼'],
+      bear:['watch','⚪',marketState.spyAbove200===false?'空頭勿加碼':'大盤未知，不加碼'],novcp:['watch','⚪','觀察中'],watch:['watch','⚪','觀察中']
+    }[decideSignal(g,cur)];
+    bkey=badge[0];bicon=badge[1];blabel=badge[2];
   }
 
   var bw=0,bc='var(--muted)';
@@ -1781,7 +1806,7 @@ function executeTpAction(ticker, phase, sellShares, sellPrice){
   // Log the trade
   tradeLog.unshift({
     id:uid(), ticker:ticker,
-    date:new Date().toISOString().slice(0,10),
+    date:localToday(),
     action:'SELL_T'+phase,
     shares:sellShares, price:sellPrice,
     entry:entry,
@@ -1814,7 +1839,7 @@ function openCustomTradeModal(ticker){
   overlay.dataset.totalSh=group.totalShares;
 
   document.getElementById('ct-ticker-lbl').textContent=ticker;
-  document.getElementById('ct-date').value=new Date().toISOString().slice(0,10);
+  document.getElementById('ct-date').value=localToday();
   document.getElementById('ct-shares').value='';
   document.getElementById('ct-notes').value='';
   document.getElementById('ct-preview').style.display='none';
@@ -1927,7 +1952,7 @@ function executeCustomTrade(ticker,mode,shares,price,date,notes){
     var totalSh=parseInt(overlay.dataset.totalSh)||0;
     var sh=parseInt(document.getElementById('ct-shares').value)||0;
     var pr=parseFloat(document.getElementById('ct-price').value)||0;
-    var date=document.getElementById('ct-date').value||new Date().toISOString().slice(0,10);
+    var date=document.getElementById('ct-date').value||localToday();
     var notes=document.getElementById('ct-notes').value.trim();
     if(!ticker){toast('⚠️ 資料錯誤');return;}
     if(sh<=0){toast('⚠️ 請輸入有效股數');return;}
@@ -2000,7 +2025,7 @@ function addLot(){
     stop=stopRaw;
     if(stop>=entry){ toast('⚠️ 停損價必須低於進場價'); return; }
   }
-  var lot={id:uid(),ticker:ticker,entry:entry,shares:shares,stop:parseFloat(f2(stop,2)),date:date||new Date().toISOString().slice(0,10),notes:notes};
+  var lot={id:uid(),ticker:ticker,entry:entry,shares:shares,stop:parseFloat(f2(stop,2)),date:date||localToday(),notes:notes};
   var isNewPosition=!lots.find(function(l){return l.ticker===ticker;});
   lots.unshift(lot);
   if(isNewPosition){ delete tpPhase[ticker]; saveTpPhase(); }
@@ -2131,7 +2156,7 @@ document.getElementById('btn-clear-all').addEventListener('click', function(){
 document.getElementById('btn-export').addEventListener('click', function(){
   // tradeLog is the closure variable
   var groups = getGroups();
-  var today = new Date().toISOString().slice(0,10);
+  var today = localToday();
 
   var actionLabel = function(a){
     return a==='SELL_T1'?'T1止盈':a==='SELL_T2'?'T2止盈':a==='SELL_T3'?'T3止盈':
@@ -2237,7 +2262,7 @@ document.getElementById('btn-backup').addEventListener('click', function(){
   if(data.sepa_cfg) data.sepa_cfg=Object.assign({},data.sepa_cfg,{apiKey:''});
   var a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
-  a.download='sepa-tracker-backup-'+new Date().toISOString().slice(0,10)+'.json';
+  a.download='sepa-tracker-backup-'+localToday()+'.json';
   document.body.appendChild(a); a.click(); document.body.removeChild(a);
   setTimeout(function(){ URL.revokeObjectURL(a.href); },1000);
   toast('✅ 備份已下載');
@@ -2268,7 +2293,7 @@ document.getElementById('restore-file').addEventListener('change', function(){
 });
 
 // ── Init ──────────────────────────────────────────
-document.getElementById('f-date').value=new Date().toISOString().slice(0,10);
+document.getElementById('f-date').value=localToday();
 setStopMode('pct');
 if(lots.length){ renderAll(); fullRefresh(); }
 else{ renderAll(); }
