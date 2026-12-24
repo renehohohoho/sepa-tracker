@@ -50,6 +50,26 @@ body{background:var(--bg);color:var(--text);font-family:var(--sans);
 .stat-val{font-family:var(--mono);font-size:15px;font-weight:500}
 .last-upd{font-family:var(--mono);font-size:11px;color:var(--muted);text-align:right;margin-top:6px}
 
+/* 手機：只有標題列固定，統計與風險面板隨頁面捲走 */
+@media(max-width:480px){
+  .hdr{display:contents}
+  .hdr-top{position:sticky;top:0;z-index:100;margin:0;gap:8px;
+    padding:calc(var(--sat) + 8px) 14px 8px;
+    background:rgba(7,8,16,.95);backdrop-filter:saturate(180%) blur(20px);
+    -webkit-backdrop-filter:saturate(180%) blur(20px);border-bottom:1px solid var(--bdr)}
+  .hdr-id{flex:1;min-width:0}
+  .hdr-title{letter-spacing:.06em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .hdr-sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .hdr-extra{display:none}
+  .hdr-btns{gap:6px}
+  .btn-icon{padding:0 10px}
+  .stats-row{padding:10px 14px 0}
+  #risk-panel{margin-top:8px;padding-left:14px!important;padding-right:14px!important}
+  .last-upd{padding:0 14px}
+  .main{padding-top:12px}
+  .mkt-bar{margin-bottom:12px}
+}
+
 /* ── BOTTOM NAV ─────────────────────────────────── */
 .bottom-nav{position:fixed;bottom:0;left:0;right:0;z-index:100;
   background:rgba(7,8,16,.95);backdrop-filter:saturate(180%) blur(20px);
@@ -107,6 +127,19 @@ input[type="date"]::-webkit-calendar-picker-indicator{filter:invert(.5)}
 .stop-tab.active{background:var(--green);color:#000;font-weight:700}
 .stop-input-wrap{flex:1}
 .stop-hint{font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:4px;min-height:14px}
+
+.form-toggle{display:none;align-items:center;justify-content:center;gap:8px;width:100%;
+  min-height:48px;background:var(--card);border:1px solid var(--bdr2);border-radius:12px;
+  color:var(--green);font-family:var(--mono);font-size:13px;cursor:pointer;
+  user-select:none;-webkit-user-select:none}
+.form-toggle:active{border-color:var(--green)}
+@media(max-width:480px){
+  .add-section.has-pos .form-toggle{display:flex}
+  .add-section.has-pos>.sec-lbl{display:none}
+  .add-section.has-pos{margin-bottom:18px}
+  .add-section.has-pos #add-form{margin-top:12px}
+  .add-section.collapsed #add-form{display:none}
+}
 
 .btn-primary{background:var(--green);color:#000;border:none;border-radius:12px;
   padding:14px;font-family:var(--sans);font-size:15px;font-weight:700;
@@ -416,7 +449,7 @@ button:focus-visible,[role="button"]:focus-visible,.pos-main:focus-visible{outli
 <!-- Cache buster: forces iOS Safari to reload from network, not disk cache -->
 <script>
 (function(){
-  var VER='4.3';
+  var VER='4.5';
   var stored=sessionStorage.getItem('sepa_ver');
   if(stored!==VER){
     sessionStorage.setItem('sepa_ver',VER);
@@ -433,8 +466,8 @@ button:focus-visible,[role="button"]:focus-visible,.pos-main:focus-visible{outli
 <!-- HEADER -->
 <div class="hdr">
   <div class="hdr-top">
-    <div>
-      <div class="hdr-title">📊 SEPA 持倉管理</div>
+    <div class="hdr-id">
+      <div class="hdr-title"><span class="hdr-extra">📊 </span>SEPA 持倉管理</div>
       <div class="hdr-sub" id="hdr-sub">Minervini · 載入中…</div>
     </div>
     <div class="hdr-btns">
@@ -467,6 +500,8 @@ button:focus-visible,[role="button"]:focus-visible,.pos-main:focus-visible{outli
   <!-- ADD FORM -->
   <div class="add-section">
     <div class="sec-lbl">新增持倉 / 加碼</div>
+    <button type="button" class="form-toggle" id="btn-form-toggle" aria-expanded="true" aria-controls="add-form">收合新增表單 ▴</button>
+    <div id="add-form">
     <div class="form-grid">
       <div class="field"><label>代號（自動合併）</label>
         <input type="text" id="f-ticker" placeholder="NVDA" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false"></div>
@@ -493,6 +528,7 @@ button:focus-visible,[role="button"]:focus-visible,.pos-main:focus-visible{outli
         <input type="text" id="f-notes" placeholder="VCP突破，量能1.8x" autocomplete="off"></div>
     </div>
     <button type="button" class="btn-primary" id="btn-add">＋ 加入 / 加碼</button>
+    </div>
   </div>
 
   <div class="sec-lbl">持倉清單</div>
@@ -1391,7 +1427,26 @@ function buildLadderBar(g, cur){
 }
 
 // ── Render ────────────────────────────────────────
-function renderAll(){ renderStats(); renderPositions(); }
+function renderAll(){ renderStats(); renderPositions(); renderAddForm(); }
+
+// 手機上的新增表單收合。null = 依有無持倉決定；使用者一旦操作過就照他的選擇，
+// 重新 render 或旋轉螢幕都不會把填到一半的表單收起來。
+var formOpen=null;
+function renderAddForm(){
+  var sec=document.querySelector('.add-section'),btn=document.getElementById('btn-form-toggle');
+  var has=lots.length>0, open=!has||(formOpen===true);
+  sec.classList.toggle('has-pos',has);
+  sec.classList.toggle('collapsed',!open);
+  btn.setAttribute('aria-expanded',open?'true':'false');
+  btn.textContent=open?'收合新增表單 ▴':'＋ 新增持倉 / 加碼 ▾';
+}
+function keepFormOpen(){ formOpen=true; renderAddForm(); }
+document.getElementById('add-form').addEventListener('focusin', keepFormOpen);
+document.getElementById('add-form').addEventListener('input', keepFormOpen);
+document.getElementById('btn-form-toggle').addEventListener('click', function(){
+  formOpen=this.getAttribute('aria-expanded')!=='true';
+  renderAddForm();
+});
 
 function renderStats(){
   var groups=getGroups(), tv=0,tc=0,ml=0,n=groups.length;
@@ -1422,7 +1477,9 @@ function renderStats(){
   document.getElementById('s-val').textContent=n?money(tv):'—';
   document.getElementById('s-dep').textContent=n?f2(dep,0)+'%':'—';
   document.getElementById('s-loss').textContent=n?money(-ml):'—';
-  document.getElementById('hdr-sub').textContent='Minervini · $'+Number(cfg.capital).toLocaleString()+' USD · '+n+' 支股票 · v5.1';
+  // .hdr-extra 在手機上隱藏，讓副標維持一行
+  document.getElementById('hdr-sub').innerHTML='<span class="hdr-extra">Minervini · </span>$'+Number(cfg.capital).toLocaleString()
+    +'<span class="hdr-extra"> USD</span> · '+n+' 支<span class="hdr-extra">股票 · v5.1</span>';
 
   // 組合風險面板
   var riskEl=document.getElementById('risk-panel');
@@ -2014,11 +2071,23 @@ function addLot(){
   ['f-ticker','f-entry','f-shares','f-stop','f-notes'].forEach(function(id){ document.getElementById(id).value=''; });
   document.getElementById('stop-hint').textContent='';
   expanded=ticker;
+  formOpen=null;
+  if(document.activeElement) document.activeElement.blur();
   renderAll();
+  revealCard(ticker);
   toast('✅ '+ticker+' '+(lots.filter(function(l){return l.ticker===ticker;}).length>1?'加碼已加入':'已加入')+' · 抓取報價中…');
   // Fetch quote and OHLCV for VCP
   fetchQuote(ticker).then(function(d){prices[ticker]=d;renderAll();}).catch(function(){});
   fetchOHLCV(ticker).then(function(ohlcv){vcpData[ticker]=analyseVCP(ohlcv);renderAll();}).catch(function(){});
+}
+
+// 手機上表單收合後，把剛新增的持倉卡捲到固定標題列下方
+function revealCard(ticker){
+  if(!window.matchMedia('(max-width:480px)').matches) return;
+  var card=findCard(document.getElementById('pos-wrap'),ticker);
+  if(!card) return;
+  var top=card.getBoundingClientRect().top-document.querySelector('.hdr-top').offsetHeight-10;
+  window.scrollTo(0,window.pageYOffset+top);
 }
 
 // ── Events ────────────────────────────────────────
