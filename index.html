@@ -222,15 +222,21 @@ input[type="date"]::-webkit-calendar-picker-indicator{filter:invert(.5)}
 /* Lots table */
 .lots-section{margin-bottom:12px}
 .lots-title{font-size:11px;font-family:var(--mono);color:var(--muted);text-transform:uppercase;letter-spacing:.12em;margin-bottom:6px}
-.lot-row{display:grid;grid-template-columns:90px 1fr 1fr 1fr 36px;gap:6px;align-items:center;
+.lot-row{display:grid;grid-template-columns:90px 1fr 1fr 1fr 44px;gap:6px;align-items:center;
   padding:7px 10px;background:var(--card);border:1px solid var(--bdr);border-radius:8px;margin-bottom:6px}
 .lot-row .lot-date{font-family:var(--mono);font-size:11px;color:var(--muted)}
 .lot-row .lot-val{font-family:var(--mono);font-size:11px;color:var(--text)}
 .lot-row .lot-pnl{font-family:var(--mono);font-size:11px;font-weight:500}
 .lot-del{background:none;border:none;color:var(--muted);font-size:16px;cursor:pointer;
-  padding:4px;min-height:36px;min-width:36px;display:flex;align-items:center;justify-content:center;
+  padding:4px;min-height:44px;min-width:44px;display:flex;align-items:center;justify-content:center;
   border-radius:6px;user-select:none;-webkit-user-select:none}
 .lot-del:active{color:var(--red);background:rgba(255,61,90,.1)}
+@media(max-width:480px){
+  .lot-row{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr) 44px;row-gap:2px;padding:4px 4px 4px 8px}
+  .lot-row .lot-date{grid-column:1 / 4}
+  .lot-row .lot-val,.lot-row .lot-pnl{overflow-wrap:anywhere}
+  .lot-del{grid-column:4;grid-row:1 / 3}
+}
 
 .analysis-box{background:var(--card);border:1px solid var(--bdr2);border-radius:10px;
   padding:14px;margin-bottom:12px;border-left:3px solid var(--green)}
@@ -1510,7 +1516,7 @@ function renderCard(card, g){
         +'<span class="lot-val">'+esc(lot.shares)+'股 @$'+f2(lot.entry,2)+'</span>'
         +'<span class="lot-val" style="color:var(--red)">停$'+f2(lot.stop,2)+'</span>'
         +'<span class="lot-pnl" style="color:'+lotPnlColor+'">'+(lotPnl!==null?money(lotPnl)+'<br><span style="font-size:11px">'+ppct(lotPnlPct||0)+'</span>':'—')+'</span>'
-        +'<button type="button" class="lot-del" data-lot-id="'+esc(lot.id)+'" data-ticker="'+tickerAttr+'">✕</button>'
+        +'<button type="button" class="lot-del" data-lot-id="'+esc(lot.id)+'" data-ticker="'+tickerAttr+'" aria-label="刪除 '+esc(lot.date)+' 買入">✕</button>'
         +'</div>';
     });
     lotsHtml+='</div>';
@@ -1536,7 +1542,7 @@ function renderCard(card, g){
             +'<span class="lot-val" style="color:'+lblCol+'">'+esc(phaseLabel)+' '+esc(t.shares)+' 股</span>'
             +'<span class="lot-val">@$'+f2(t.price,2)+'</span>'
             +'<span class="lot-pnl" style="color:'+pnlCol+'">'+money(t.pnl)+'<br><span style="font-size:11px">'+ppct(t.pct)+'</span></span>'
-            +'<button type="button" class="lot-del" data-trade-id="'+esc(t.id)+'" data-ticker="'+tickerAttr+'">✕</button>'
+            +'<button type="button" class="lot-del" data-trade-id="'+esc(t.id)+'" data-ticker="'+tickerAttr+'" aria-label="刪除 '+esc(t.date)+' 賣出記錄">✕</button>'
             +'</div>'
             +(t.notes?'<div style="font-family:var(--mono);font-size:11px;color:var(--muted);padding:2px 10px 5px;border-left:2px solid var(--bdr)">'+esc(t.notes)+'</div>':'');
         });
@@ -1551,7 +1557,7 @@ function renderCard(card, g){
             +'<span class="lot-val" style="color:var(--blue)">加碼 '+esc(t.shares)+' 股</span>'
             +'<span class="lot-val">@$'+f2(t.price,2)+'</span>'
             +'<span class="lot-pnl" style="color:var(--muted)">—</span>'
-            +'<button type="button" class="lot-del" data-trade-id="'+esc(t.id)+'" data-ticker="'+tickerAttr+'">✕</button>'
+            +'<button type="button" class="lot-del" data-trade-id="'+esc(t.id)+'" data-ticker="'+tickerAttr+'" aria-label="刪除 '+esc(t.date)+' 加碼記錄">✕</button>'
             +'</div>'
             +(t.notes?'<div style="font-family:var(--mono);font-size:11px;color:var(--muted);padding:2px 10px 5px;border-left:2px solid var(--bdr)">'+esc(t.notes)+'</div>':'');
         });
@@ -2025,6 +2031,7 @@ document.getElementById('pos-wrap').addEventListener('click', function(e){
     var ticker=lotDel.getAttribute('data-ticker');
     var lot=lots.find(function(l){return l.id===lotId;});
     if(!lot)return;
+    if(!confirm('確定要刪除 '+ticker+' '+lot.date+' 的買入（'+lot.shares+' 股 @ $'+f2(lot.entry,2)+'）嗎？此操作無法復原。')) return;
     lots=lots.filter(function(l){return l.id!==lotId;});
     var noRemaining=!lots.find(function(l){return l.ticker===ticker;});
     if(noRemaining){ delete tpPhase[ticker]; saveTpPhase(); expanded=null; }
@@ -2034,15 +2041,19 @@ document.getElementById('pos-wrap').addEventListener('click', function(e){
     return;
   }
 
-  // Delete sell trade log entry
+  // Delete trade log entry (sell or add-on buy)
   var tradeDel=el.closest('[data-trade-id]');
   if(tradeDel){
     var tradeId=tradeDel.getAttribute('data-trade-id');
     if(!tradeLog) tradeLog=store.get('sepa_trade_log')||[];
+    var trade=tradeLog.find(function(t){return t.id===tradeId;});
+    if(!trade)return;
+    var kind=trade.action==='BUY_ADD'?'加碼':'賣出';
+    if(!confirm('確定要刪除 '+trade.ticker+' '+trade.date+' 的'+kind+'記錄（'+trade.shares+' 股 @ $'+f2(trade.price,2)+'）嗎？只會刪除記錄，不會改變持股。此操作無法復原。')) return;
     tradeLog=tradeLog.filter(function(t){return t.id!==tradeId;});
     store.set('sepa_trade_log', tradeLog);
     renderAll();
-    toast('🗑 已刪除賣出記錄');
+    toast('🗑 已刪除'+kind+'記錄');
     return;
   }
 
@@ -2050,6 +2061,9 @@ document.getElementById('pos-wrap').addEventListener('click', function(e){
   if(btn){
     var action=btn.getAttribute('data-action'), ticker=btn.getAttribute('data-ticker');
     if(action==='delete-all'){
+      var own=lots.filter(function(l){return l.ticker===ticker;});
+      var total=own.reduce(function(s,l){return s+l.shares;},0);
+      if(!confirm('確定要清除 '+ticker+' 所有部位（'+own.length+' 筆，共 '+total+' 股）嗎？此操作無法復原。')) return;
       lots=lots.filter(function(l){return l.ticker!==ticker;});
       delete tpPhase[ticker];
       expanded=null; saveLots(); saveTpPhase(); renderAll();
