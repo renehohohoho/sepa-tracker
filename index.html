@@ -334,14 +334,21 @@ input[type="date"]::-webkit-calendar-picker-indicator{filter:invert(.5)}
 .modal-overlay.show{display:flex}
 .modal{background:var(--bg2);border:1px solid var(--bdr2);border-radius:20px 20px 0 0;
   width:100%;max-width:600px;padding:20px 16px calc(20px + var(--sab));
-  display:flex;flex-direction:column;gap:12px;max-height:85vh}
+  display:flex;flex-direction:column;gap:12px;max-height:85vh;max-height:85%;
+  overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding-bottom:0}
+.modal>*{flex-shrink:0}
+/* 可視高度很小（鍵盤開啟、手機橫放）時用滿整個高度；由 fitModals() 加上 */
+.modal.short{max-height:calc(100% - 8px)}
 .modal-title{font-size:14px;font-weight:700;color:var(--text)}
 .modal-sub{font-size:11px;font-family:var(--mono);color:var(--muted);line-height:1.6}
 .modal-json{background:var(--card);border:1px solid var(--bdr);border-radius:10px;
   padding:12px;font-family:var(--mono);font-size:11px;color:var(--green);
-  white-space:pre;overflow:auto;max-height:200px;flex-shrink:1;line-height:1.5;
+  white-space:pre;overflow:auto;max-height:200px;min-height:80px;line-height:1.5;
   -webkit-overflow-scrolling:touch}
-.modal-btns{display:flex;gap:10px}
+/* 按鈕列固定在視窗底部，內容在它後面捲動 */
+.modal-btns{display:flex;gap:10px;position:sticky;bottom:0;z-index:1;background:var(--bg2);
+  margin:0 -16px;padding:10px 16px calc(16px + var(--sab));border-top:1px solid var(--bdr)}
+.modal.short .modal-btns{padding-bottom:10px}
 .btn-copy{background:var(--green);color:#000;border:none;border-radius:10px;
   padding:13px;font-family:var(--sans);font-size:14px;font-weight:700;
   cursor:pointer;flex:1;min-height:48px;user-select:none;-webkit-user-select:none}
@@ -400,7 +407,7 @@ input[type="date"]::-webkit-calendar-picker-indicator{filter:invert(.5)}
 .btn-sm.btn-custom{border-color:rgba(77,159,255,.35);color:var(--blue)}
 .btn-sm.btn-custom:active{border-color:var(--blue);background:rgba(77,159,255,.08)}
 .ct-type-toggle{display:flex;background:var(--bg2);border:1px solid var(--bdr);
-  border-radius:10px;overflow:hidden;height:44px;margin-bottom:2px}
+  border-radius:10px;overflow:hidden;height:46px;margin-bottom:2px}
 .ct-tab{flex:1;display:flex;align-items:center;justify-content:center;
   font-family:var(--mono);font-size:13px;color:var(--muted);
   cursor:pointer;border:none;background:none;transition:background .15s,color .15s}
@@ -665,12 +672,12 @@ button:focus-visible,[role="button"]:focus-visible,.pos-main:focus-visible{outli
         <div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:6px;text-transform:uppercase;letter-spacing:.08em">賣出股數</div>
         <div style="display:flex;gap:8px;align-items:center">
           <input type="number" id="tp-inp-shares" inputmode="numeric" min="1"
-            style="flex:1;background:var(--card);border:1px solid var(--bdr2);border-radius:10px;
+            style="flex:1;min-width:0;background:var(--card);border:1px solid var(--bdr2);border-radius:10px;
             padding:12px 14px;font-family:var(--mono);font-size:16px;color:var(--text);
             outline:none;-webkit-appearance:none;appearance:none">
           <button type="button" id="tp-preset-shares"
             style="background:rgba(255,176,32,.12);border:1px solid rgba(255,176,32,.3);color:var(--amber);
-            border-radius:10px;padding:10px 14px;font-family:var(--mono);font-size:11px;cursor:pointer;white-space:nowrap">
+            border-radius:10px;padding:10px 14px;min-height:44px;min-width:56px;font-family:var(--mono);font-size:11px;cursor:pointer;white-space:nowrap">
             預設 ⅓
           </button>
         </div>
@@ -679,12 +686,12 @@ button:focus-visible,[role="button"]:focus-visible,.pos-main:focus-visible{outli
         <div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:6px;text-transform:uppercase;letter-spacing:.08em">賣出價格</div>
         <div style="display:flex;gap:8px;align-items:center">
           <input type="number" id="tp-inp-price" inputmode="decimal" step="0.01" min="0.01"
-            style="flex:1;background:var(--card);border:1px solid var(--bdr2);border-radius:10px;
+            style="flex:1;min-width:0;background:var(--card);border:1px solid var(--bdr2);border-radius:10px;
             padding:12px 14px;font-family:var(--mono);font-size:16px;color:var(--text);
             outline:none;-webkit-appearance:none;appearance:none">
           <button type="button" id="tp-preset-price"
             style="background:rgba(0,184,101,.12);border:1px solid rgba(0,184,101,.3);color:var(--grn2);
-            border-radius:10px;padding:10px 14px;font-family:var(--mono);font-size:11px;cursor:pointer;white-space:nowrap">
+            border-radius:10px;padding:10px 14px;min-height:44px;min-width:56px;font-family:var(--mono);font-size:11px;cursor:pointer;white-space:nowrap">
             現價
           </button>
         </div>
@@ -740,7 +747,7 @@ button:focus-visible,[role="button"]:focus-visible,.pos-main:focus-visible{outli
 
     <div>
       <div class="ct-field-lbl">備注（選填）</div>
-      <input type="text" id="ct-notes" class="ct-input" style="font-size:14px" placeholder="操作原因…">
+      <input type="text" id="ct-notes" class="ct-input" placeholder="操作原因…">
     </div>
 
     <div id="ct-preview" style="display:none;background:rgba(0,240,138,.04);border:1px solid rgba(0,240,138,.12);border-radius:10px;padding:12px 14px;font-family:var(--mono);font-size:11px;line-height:2"></div>
@@ -1896,8 +1903,8 @@ function openCustomTradeModal(ticker){
 
 function setCtMode(mode){
   ctMode=mode;
-  document.getElementById('ct-tab-sell').className='ct-tab'+(mode==='sell'?' active sell':'sell');
-  document.getElementById('ct-tab-buy').className='ct-tab'+(mode==='buy'?' active buy':'buy');
+  document.getElementById('ct-tab-sell').className='ct-tab'+(mode==='sell'?' active sell':' sell');
+  document.getElementById('ct-tab-buy').className='ct-tab'+(mode==='buy'?' active buy':' buy');
   document.getElementById('ct-confirm').style.background=mode==='sell'?'var(--amber)':'var(--blue)';
   updateCtPreview();
 }
@@ -2001,6 +2008,80 @@ function executeCustomTrade(ticker,mode,shares,price,date,notes){
   });
   document.getElementById('ct-cancel').addEventListener('click',function(){overlay.classList.remove('show');});
   overlay.addEventListener('click',function(e){if(e.target===this)this.classList.remove('show');});
+}());
+
+
+// ── Modal：背景鎖定與鍵盤避讓 ────────────────────
+(function(){
+  var overlays=document.querySelectorAll('.modal-overlay');
+  var vv=window.visualViewport;
+  var lockedY=null;
+
+  // iOS Safari 只設 overflow:hidden 擋不住背景捲動，要把 body 釘住再還原位置
+  function lock(){
+    var root=document.documentElement,b=document.body.style;
+    lockedY=window.pageYOffset;
+    if(window.innerWidth>root.clientWidth) root.style.overflowY='scroll';
+    b.position='fixed'; b.top=-lockedY+'px'; b.left='0'; b.right='0';
+  }
+  function unlock(){
+    var b=document.body.style,y=lockedY;
+    lockedY=null;
+    b.position=b.top=b.left=b.right='';
+    document.documentElement.style.overflowY='';
+    window.scrollTo(0,y);
+  }
+
+  // iOS 開鍵盤不會縮小 layout viewport，讓 overlay 對齊實際可視範圍。
+  // 雙指縮放時 visualViewport 代表放大的局部，這時退回 CSS 版面。
+  function fitModals(){
+    var use=vv&&vv.scale<1.01;
+    Array.prototype.forEach.call(overlays,function(o){
+      var st=o.style,on=use&&o.classList.contains('show');
+      st.top=on?vv.offsetTop+'px':'';
+      st.left=on?vv.offsetLeft+'px':'';
+      st.width=on?vv.width+'px':'';
+      st.height=on?vv.height+'px':'';
+      st.right=st.bottom=on?'auto':'';
+      if(o.classList.contains('show')) o.querySelector('.modal').classList.toggle('short',o.offsetHeight<500);
+    });
+  }
+
+  // 讓聚焦的欄位落在視窗可見範圍、且不被底部按鈕列蓋住
+  function reveal(){
+    var el=document.activeElement;
+    if(!el||el.tagName!=='INPUT') return;
+    var m=el.closest('.modal');
+    if(!m) return;
+    var er=el.getBoundingClientRect();
+    var low=m.querySelector('.modal-btns').getBoundingClientRect().top-8;
+    var high=m.getBoundingClientRect().top+28;   // 留位置給欄位標題
+    if(er.bottom>low) m.scrollTop+=er.bottom-low;
+    else if(er.top<high) m.scrollTop-=high-er.top;
+  }
+
+  function onViewport(){ fitModals(); reveal(); }
+  window.addEventListener('resize',onViewport);
+  if(vv){
+    vv.addEventListener('resize',onViewport);
+    vv.addEventListener('scroll',fitModals);
+  }
+
+  // 所有開關路徑（按鈕、遮罩、Esc、確認）都只改 .show，集中在這裡處理
+  var observer=new MutationObserver(function(){
+    var open=document.querySelector('.modal-overlay.show');
+    if(open&&lockedY===null){
+      lock(); fitModals();
+      open.querySelector('.modal').scrollTop=0;
+    } else if(!open&&lockedY!==null){
+      if(document.activeElement&&document.activeElement.closest('.modal')) document.activeElement.blur();
+      fitModals(); unlock();
+    }
+  });
+  Array.prototype.forEach.call(overlays,function(o){
+    observer.observe(o,{attributes:true,attributeFilter:['class']});
+    o.addEventListener('focusin',function(){ setTimeout(reveal,50); });
+  });
 }());
 
 
