@@ -1,0 +1,6 @@
+{
+  "name": "sepa-quote-proxy",
+  "private": true,
+  "dependencies": { "@vercel/blob": "3.0.1" },
+  "engines": { "node": "24.x" }
+}
