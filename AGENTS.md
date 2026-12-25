@@ -18,7 +18,11 @@ The code is written in ES5 style (`var`, `function`, promise chains) for old iOS
 
 Do not reintroduce public CORS proxies (corsproxy.io, allorigins) — they stopped working for anonymous use in 2026.
 
-**Export** (📋): the screener repo's agent and performance report read this JSON from a GitHub secret. `closed_positions` lists tickers no longer held; keep it, or closed losers disappear from the win rate. The TP phase must be cleared whenever a ticker's last lot goes, and executing a TP never lowers a stop that is already higher.
+**Export** (📋): the screener repo's agent and performance report read this JSON from a GitHub secret. `closed_positions` lists tickers no longer held; keep it, or closed losers disappear from the win rate. The TP phase must be cleared whenever a ticker's last lot goes, and executing a TP never lowers a stop that is already higher. `tp_base_price` is the average cost at T1; targets keep using it after FIFO sells change the average (`tpBasePrice`).
+
+**Buy checks**: `buyWarnings()` asks for confirmation when a buy averages down, lowers the average stop, or breaks the position-size or per-trade loss limit from settings. 可加碼 only appears on a position in profit.
+
+**Holidays**: `NYSE_HOLIDAYS` / `NYSE_EARLY` cover 2026 to 2028; keep them in step with `market_calendar.py` in sepa-screener.
 
 ## Conventions
 
