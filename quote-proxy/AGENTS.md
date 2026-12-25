@@ -13,7 +13,7 @@ Two Vercel functions, kept in the sepa-tracker repo. `api/chart.js` forwards Yah
 
 `GET` / `PUT /api/sync` → device sync for sepa-tracker. It stores one encrypted text per sync id in the project's private Vercel Blob store (`sepa-sync`) and cannot read it.
 
-- `X-Sync-Id`: 64 hex characters derived from the sync code. Only ids whose SHA-256 is listed in the `SYNC_ID_HASHES` environment variable (comma-separated) are served; others get 401.
+- `X-Sync-Id`: 64 hex characters derived from the sync code. The store holds one file: the first id that writes claims it, and every other id gets 401. To change the code, delete the file in the `sepa-sync` store and redeploy (the owner is cached in memory).
 - `PUT` sends `{data, base}`; `base` is the etag the device last saw. A mismatch returns 409 and nothing is overwritten.
 - Polling is every 5 minutes because Blob operations are limited on the Hobby plan.
 
