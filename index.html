@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="SEPA 持倉">
-<title>SEPA 持倉管理 v5.1</title>
+<title>SEPA 持倉管理 v5.2</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Outfit:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
 :root{
@@ -461,7 +461,7 @@ button:focus-visible,[role="button"]:focus-visible,.pos-main:focus-visible{outli
 <!-- Cache buster: forces iOS Safari to reload from network, not disk cache -->
 <script>
 (function(){
-  var VER='4.8';
+  var VER='4.9';
   var stored=sessionStorage.getItem('sepa_ver');
   if(stored!==VER){
     sessionStorage.setItem('sepa_ver',VER);
@@ -646,7 +646,7 @@ button:focus-visible,[role="button"]:focus-visible,.pos-main:focus-visible{outli
     </div>
   </div>
 
-  <div class="version-tag">SEPA Tracker v5.1 · Minervini SEPA + VCP Strategy</div>
+  <div class="version-tag">SEPA Tracker v5.2 · Minervini SEPA + VCP Strategy</div>
 </div>
 </div>
 
@@ -897,6 +897,20 @@ function toast(msg,ms){
 }
 
 // ── Group lots by ticker ──────────────────────────
+// 分批目標的基準價。先進先出賣出後，剩下批次的均價會變，T2 / T3 目標不該跟著跑，
+// 所以 T1（或直接 T2）執行後沿用當時的均價；之後若再加碼，部位已不同，改回目前均價。
+function tpBasePrice(g){
+  if(!tpPhase[g.ticker]) return g.avgEntry;
+  var last=null;   // tradeLog 新的在前，取這一輪最早的一次分批
+  for(var i=0;i<tradeLog.length;i++){
+    var t=tradeLog[i];
+    if(t.ticker!==g.ticker) continue;
+    if(t.action==='SELL_T1'||t.action==='SELL_T2'){ last=t; if(t.action==='SELL_T1') break; }
+  }
+  if(!last||!(last.entry>0)||last.date<g.firstDate) return g.avgEntry;
+  var added=g.lots.some(function(l){ return l.date>last.date; });
+  return added?g.avgEntry:last.entry;
+}
 function getGroups(){
   var map={};
   lots.forEach(function(lot){
@@ -913,6 +927,7 @@ function getGroups(){
     var sw=0; g.lots.forEach(function(l){ sw+=l.stop*l.shares; }); g.avgStop=sw/g.totalShares;
     g.firstDate = g.lots.reduce(function(a,b){ return a.date<b.date?a:b; }).date;
     g.notes = g.lots.filter(function(l){ return l.notes; }).map(function(l){ return l.notes; }).join(' · ');
+    g.tpEntry = tpBasePrice(g);
   });
   return Object.values(map).sort(function(a,b){ return a.ticker.localeCompare(b.ticker); });
 }
@@ -922,15 +937,29 @@ function etNow(){
   // 以紐約時區換算，不依賴瀏覽器所在地是否有夏令時間
   return new Date(new Date().toLocaleString('en-US',{timeZone:'America/New_York'}));
 }
+// NYSE 休市日與 13:00 提早收盤日，來源 https://www.nyse.com/trade/hours-calendars
+// 休市日與 sepa-screener/market_calendar.py 相同，要一起更新
+var NYSE_HOLIDAYS={
+  2026:['01-01','01-19','02-16','04-03','05-25','06-19','07-03','09-07','11-26','12-25'],
+  2027:['01-01','01-18','02-15','03-26','05-31','06-18','07-05','09-06','11-25','12-24'],
+  2028:['01-17','02-21','04-14','05-29','06-19','07-04','09-04','11-23','12-25']
+};
+var NYSE_EARLY={2026:['11-27','12-24'],2027:['11-26'],2028:['07-03','11-24']};
+function isNyseDay(table,et){
+  var md=String(et.getMonth()+1).padStart(2,'0')+'-'+String(et.getDate()).padStart(2,'0');
+  return (table[et.getFullYear()]||[]).indexOf(md)>=0;
+}
 function updateMkt(){
   var dot=document.getElementById('mkt-dot'),st=document.getElementById('mkt-st'),tm=document.getElementById('mkt-tm');
   var et=etNow(),day=et.getDay(),h=et.getHours(),m=et.getMinutes(),mins=h*60+m;
-  var wknd=day===0||day===6,open=!wknd&&mins>=570&&mins<960,pre=!wknd&&mins>=240&&mins<570,aft=!wknd&&mins>=960&&mins<1200;
+  var wknd=day===0||day===6,hol=!wknd&&isNyseDay(NYSE_HOLIDAYS,et),off=wknd||hol;
+  var early=isNyseDay(NYSE_EARLY,et),close=early?780:960,aftEnd=early?1020:1200;
+  var open=!off&&mins>=570&&mins<close,pre=!off&&mins>=240&&mins<570,aft=!off&&mins>=close&&mins<aftEnd;
   dot.className='mkt-dot';
-  if(open){dot.classList.add('open');st.textContent='市場開盤中 (ET)';st.style.color='var(--green)'}
+  if(open){dot.classList.add('open');st.textContent=early?'開盤中，13:00 提早收盤':'市場開盤中 (ET)';st.style.color='var(--green)'}
   else if(pre){dot.classList.add('pre');st.textContent='盤前交易 (ET)';st.style.color='var(--amber)'}
   else if(aft){dot.classList.add('aft');st.textContent='盤後交易 (ET)';st.style.color='var(--blue)'}
-  else{st.textContent=wknd?'週末休市':'市場休市';st.style.color='var(--muted)'}
+  else{st.textContent=wknd?'週末休市':hol?'美股休市日':'市場休市';st.style.color='var(--muted)'}
   tm.textContent=String(et.getHours()).padStart(2,'0')+':'+String(et.getMinutes()).padStart(2,'0')+' ET';
 }
 updateMkt(); setInterval(updateMkt,30000);
@@ -1259,13 +1288,14 @@ function vdcc(l,v,c){
 // 回傳 exit / t1 / t2 / t3 / run / hold / add / bear / novcp / watch
 function decideSignal(g,cur){
   var pp=(cur-g.avgEntry)/g.avgEntry*100, sg=(cur-g.avgStop)/cur*100;
-  var phase=tpPhase[g.ticker]||0, due=pp>=60?3:pp>=40?2:pp>=20?1:0;
+  var tp=(cur-g.tpEntry)/g.tpEntry*100;
+  var phase=tpPhase[g.ticker]||0, due=tp>=60?3:tp>=40?2:tp>=20?1:0;
   var vcp=vcpData[g.ticker];
   if(cur<=g.avgStop) return 'exit';
   if(due>phase) return 't'+(phase+1);
   if(pp>=40) return 'run';
   if(pp>=5&&(sg>=3||pp>=20)) return 'hold';
-  if(pp>=-2&&pp<5&&sg>=4){
+  if(pp>0&&pp<5&&sg>=4){   // 只在獲利時加碼，虧損中不攤平
     if(marketState.spyAbove200!==true) return 'bear';
     return (vcp&&vcp.stage>=4)?'add':'novcp';
   }
@@ -1316,7 +1346,7 @@ function buildTPPlan(g, cur){
   var html='<div class="tp-plan"><div class="tp-plan-title">🎯 止盈計劃</div><div class="tp-rows">';
   var nextTier=null;
   tiers.forEach(function(t){
-    var tgt=Math.round(entry*(1+t.pct)*100)/100;
+    var tgt=Math.round(g.tpEntry*(1+t.pct)*100)/100;
     var profit=Math.round(t.sh*(tgt-entry));
     var rr=maxLoss>0?(profit/maxLoss).toFixed(1):'—';
     var rrNum=parseFloat(rr);
@@ -1341,9 +1371,9 @@ function buildTPPlan(g, cur){
   } else if(cur) {
     html+='<div class="tp-next">🏆 已超越 T3，停損緊跟支撐，讓利潤繼續跑</div>';
   }
-  var s1=Math.round(entry*1.02*100)/100;
-  var s2=Math.round(entry*1.20*100)/100;
-  var s3=Math.round(entry*1.40*100)/100;
+  var s1=Math.round(g.tpEntry*1.02*100)/100;
+  var s2=Math.round(g.tpEntry*1.20*100)/100;
+  var s3=Math.round(g.tpEntry*1.40*100)/100;
   html+='<div class="tp-stopmove">'
     +'<strong style="color:var(--blue)">📌 停損移動：</strong>'
     +' 進場 <strong style="color:var(--red)">$'+f2(stop,2)+'</strong>'
@@ -1402,9 +1432,9 @@ function buildLadderBar(g, cur){
   var entry=g.avgEntry, stop=g.avgStop;
   if(!stop||stop<=0||!entry||entry<=0) return '';
 
-  var t1=Math.round(entry*1.20*100)/100;
-  var t2=Math.round(entry*1.40*100)/100;
-  var t3=Math.round(entry*1.60*100)/100;
+  var t1=Math.round(g.tpEntry*1.20*100)/100;
+  var t2=Math.round(g.tpEntry*1.40*100)/100;
+  var t3=Math.round(g.tpEntry*1.60*100)/100;
 
   // lo must be below BOTH entry and stop (stop can move above entry after T1/T2)
   var loPrice=Math.min(stop,entry);
@@ -1522,7 +1552,7 @@ function renderStats(){
   document.getElementById('s-loss').textContent=n?money(-ml):'—';
   // .hdr-extra 在手機上隱藏，讓副標維持一行
   document.getElementById('hdr-sub').innerHTML='<span class="hdr-extra">Minervini · </span>$'+Number(cfg.capital).toLocaleString()
-    +'<span class="hdr-extra"> USD</span> · '+n+' 支<span class="hdr-extra">股票 · v5.1</span>';
+    +'<span class="hdr-extra"> USD</span> · '+n+' 支<span class="hdr-extra">股票 · v5.2</span>';
 
   // 組合風險面板
   var riskEl=document.getElementById('risk-panel');
@@ -1544,6 +1574,13 @@ function renderStats(){
       +'<span style="font-family:var(--mono);font-size:11px;color:var(--muted)">SPY </span>'
       +'<span style="font-family:var(--mono);font-size:12px;color:'+spyCol+'">'+spyTxt+'</span>'
       +(marketState.spyAbove200===false?'<span style="font-size:11px;color:var(--red)"> 加碼訊號已停用</span>':'');
+    var over=groups.filter(function(g){
+      var pd=prices[g.ticker];
+      return pd&&(g.avgEntry-pd.price)*g.totalShares/cfg.capital*100>cfg.maxLossPct;
+    }).map(function(g){
+      return esc(g.ticker)+' '+f2((g.avgEntry-prices[g.ticker].price)*g.totalShares/cfg.capital*100,1)+'%';
+    });
+    if(over.length) riskEl.innerHTML+='<span style="flex-basis:100%;font-size:12px;color:var(--red);margin-top:4px">⚠️ 帳面虧損超過單筆上限 '+cfg.maxLossPct+'%：'+over.join('、')+'</span>';
     riskEl.style.display='flex';
   } else if(riskEl){
     riskEl.style.display='none';
@@ -1745,7 +1782,7 @@ function openTpModal(ticker, phase){
   var group=getGroups().find(function(g){return g.ticker===ticker;});
   if(!group){ toast('⚠️ 找不到持倉'); return; }
 
-  var entry=group.avgEntry;
+  var entry=group.avgEntry, tpEntry=group.tpEntry;
   var totalSh=group.totalShares;
   var curPhase=tpPhase[ticker]||0;
   var curPrice=(prices[ticker]&&prices[ticker].price)||null;
@@ -1753,9 +1790,9 @@ function openTpModal(ticker, phase){
   var defaultShares= phase===1 ? Math.ceil(totalSh/3)
                    : phase===2 ? Math.ceil(totalSh/(curPhase>=1?2:3))   // T1 還沒出就直接 T2，仍是 ⅓
                    : totalSh;
-  var newStopPrice= phase===1 ? Math.round(entry*1.02*100)/100
-                  : phase===2 ? Math.round(entry*1.20*100)/100
-                  : Math.round(entry*1.40*100)/100;
+  var newStopPrice= phase===1 ? Math.round(tpEntry*1.02*100)/100
+                  : phase===2 ? Math.round(tpEntry*1.20*100)/100
+                  : Math.round(tpEntry*1.40*100)/100;
   newStopPrice=Math.max(newStopPrice,group.avgStop);
   var phaseCol= phase===1?'var(--amber)': phase===2?'var(--grn2)':'var(--green)';
   var phaseLabel= phase===1?'T1 出 ⅓': phase===2?'T2 再出 ⅓':'T3 清倉';
@@ -1849,7 +1886,7 @@ function openTpModal(ticker, phase){
 function executeTpAction(ticker, phase, sellShares, sellPrice){
   var group=getGroups().find(function(g){return g.ticker===ticker;});
   if(!group){ toast('⚠️ 找不到持倉 '+ticker); return; }
-  var entry=group.avgEntry;
+  var entry=group.avgEntry, tpEntry=group.tpEntry;
 
   // Remove sellShares from lots (oldest first / FIFO)
   var target=sellShares;
@@ -1868,9 +1905,9 @@ function executeTpAction(ticker, phase, sellShares, sellPrice){
   });
 
   // Move stops + set phase
-  var newStop= phase===1 ? Math.round(entry*1.02*100)/100
-             : phase===2 ? Math.round(entry*1.20*100)/100
-             : Math.round(entry*1.40*100)/100;
+  var newStop= phase===1 ? Math.round(tpEntry*1.02*100)/100
+             : phase===2 ? Math.round(tpEntry*1.20*100)/100
+             : Math.round(tpEntry*1.40*100)/100;
   newStop=Math.max(newStop,group.avgStop);   // 手動調高過的停損不能被分批止盈拉回來
 
   var remaining=lots.filter(function(l){return l.ticker===ticker;});
@@ -2053,6 +2090,11 @@ function executeCustomTrade(ticker,mode,shares,price,date,notes){
     if(sh<=0){toast('⚠️ 請輸入有效股數');return;}
     if(pr<=0){toast('⚠️ 請輸入有效價格');return;}
     if(ctMode==='sell'&&sh>totalSh){toast('⚠️ 超過現有持倉 '+totalSh+' 股');return;}
+    if(ctMode==='buy'){
+      var held=getGroups().find(function(g){return g.ticker===ticker;});
+      if(held&&pr<=held.avgStop){toast('⚠️ 買價不高於目前停損 $'+f2(held.avgStop,2)+'，請先確認停損');return;}
+      if(held&&!confirmBuy(ticker,pr,sh,held.avgStop)) return;
+    }
     overlay.classList.remove('show');
     executeCustomTrade(ticker,ctMode,sh,pr,date,notes);
   });
@@ -2175,6 +2217,27 @@ function updateStopHint(){
   }
 }
 
+// ── 買入前檢查：違反自己規則時先列出來再確認 ───────
+function buyWarnings(ticker,entry,shares,stop){
+  var g=getGroups().find(function(x){return x.ticker===ticker;}), w=[];
+  var totalSh=shares+(g?g.totalShares:0), totalCost=entry*shares+(g?g.totalCost:0);
+  var avg=totalCost/totalSh;
+  var avgStop=(stop*shares+(g?g.avgStop*g.totalShares:0))/totalSh;
+  if(g&&entry<g.avgEntry) w.push('買價低於目前均價 $'+f2(g.avgEntry,2)+'，這是虧損中攤平。SEPA 只在獲利時加碼。');
+  if(g&&avgStop<g.avgStop-0.005) w.push('平均停損會從 $'+f2(g.avgStop,2)+' 降到 $'+f2(avgStop,2)+'。');
+  if(cfg.capital>0){
+    var weight=totalSh*entry/cfg.capital*100, risk=Math.max(0,(avg-avgStop)*totalSh)/cfg.capital*100;
+    if(weight>cfg.maxPosPct+0.05) w.push('這檔會占本金 '+f2(weight,1)+'%，超過單檔上限 '+cfg.maxPosPct+'%。');
+    if(risk>cfg.maxLossPct+0.05) w.push('停損時會虧掉本金 '+f2(risk,1)+'%，超過單筆上限 '+cfg.maxLossPct+'%。');
+  }
+  if(marketState.spyAbove200===false) w.push('SPY 在 200 日均線之下，規則是不開新倉、不加碼。');
+  return w;
+}
+function confirmBuy(ticker,entry,shares,stop){
+  var w=buyWarnings(ticker,entry,shares,stop);
+  return !w.length||confirm(ticker+' 這筆買入有 '+w.length+' 點不符合你的規則：\n\n• '+w.join('\n• ')+'\n\n仍要記錄嗎？');
+}
+
 // ── Add lot ───────────────────────────────────────
 function addLot(){
   var ticker=(document.getElementById('f-ticker').value||'').toUpperCase().trim();
@@ -2194,6 +2257,7 @@ function addLot(){
     stop=stopRaw;
     if(stop>=entry){ toast('⚠️ 停損價必須低於進場價'); return; }
   }
+  if(!confirmBuy(ticker,entry,shares,stop)) return;
   var lot={id:uid(),ticker:ticker,entry:entry,shares:shares,stop:parseFloat(f2(stop,2)),date:date||localToday(),notes:notes};
   var isNewPosition=!lots.find(function(l){return l.ticker===ticker;});
   lots.unshift(lot);
@@ -2383,6 +2447,7 @@ document.getElementById('btn-export').addEventListener('click', function(){
       ticker:            g.ticker,
       entry_date:        g.firstDate,
       avg_entry_price:   Math.round(g.avgEntry*100)/100,
+      tp_base_price:     Math.round(g.tpEntry*100)/100,
       stop_loss_price:   Math.round(g.avgStop*100)/100,
       stop_loss_pct:     stopPct,
       current_shares:    g.totalShares,
