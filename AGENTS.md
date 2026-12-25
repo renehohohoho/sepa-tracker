@@ -12,7 +12,8 @@ The code is written in ES5 style (`var`, `function`, promise chains) for old iOS
 
 ## Data
 
-- **Storage**: everything lives in the browser's `localStorage` (`sepa_positions`, `sepa_tp_phase`, `sepa_trade_log`, `sepa_cfg`). Nothing is stored server-side, so data does not sync between devices. Settings → 資料備份 downloads/restores a JSON backup (the API key is excluded).
+- **Storage**: everything lives in the browser's `localStorage` (`sepa_positions`, `sepa_tp_phase`, `sepa_trade_log`, `sepa_cfg`). Without device sync nothing leaves the browser. Settings → 資料備份 downloads/restores a JSON backup (the API key is excluded).
+- **Device sync** (設定 → 裝置同步, optional): devices that enter the same 20-character code share one encrypted copy through `/api/sync` in `quote-proxy/`. The blob id and the AES-GCM key are both derived from the code in the browser; the code and the API key are never uploaded. State is in `sepa_sync` (code, last etag, last synced JSON) and `sepa_sync_prev` (the version that lost a conflict). A device with unsynced edits never overwrites a newer cloud copy: it asks which one to keep. Never commit a sync code, and never log it.
 - **Quotes, daily bars, SPY MA200**: Yahoo Finance v8 chart, fetched through `CHART_PROXY` (the Vercel function in this repo's `quote-proxy/`). Yahoo sends no CORS headers, so the browser cannot call it directly. One `range=1y` request per ticker serves both the quote and the VCP analysis (`yahooChart` caches the promise for 60 s).
 - **Fallback quotes**: Finnhub, only when the user has entered an API key in settings. Finnhub has no free daily-bar endpoint, so VCP needs the proxy.
 

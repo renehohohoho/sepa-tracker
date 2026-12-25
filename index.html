@@ -461,7 +461,7 @@ button:focus-visible,[role="button"]:focus-visible,.pos-main:focus-visible{outli
 <!-- Cache buster: forces iOS Safari to reload from network, not disk cache -->
 <script>
 (function(){
-  var VER='4.9';
+  var VER='5.0';
   var stored=sessionStorage.getItem('sepa_ver');
   if(stored!==VER){
     sessionStorage.setItem('sepa_ver',VER);
@@ -615,6 +615,31 @@ button:focus-visible,[role="button"]:focus-visible,.pos-main:focus-visible{outli
   </div>
 
   <button type="button" class="settings-save-btn" id="btn-save-settings">儲存設定</button>
+
+  <div class="settings-card" style="margin-top:24px">
+    <div class="settings-header">🔄 裝置同步</div>
+    <div class="settings-row">
+      <div class="settings-row-label">
+        <div class="settings-row-title">同步碼</div>
+        <div class="settings-row-desc" id="sync-status">未連接，資料只在這台裝置</div>
+      </div>
+      <input type="text" class="settings-input settings-input-wide" id="sync-code" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-…">
+    </div>
+    <div class="settings-row">
+      <div class="settings-row-label">
+        <div class="settings-row-desc">每台裝置輸入同一組碼。資料加密後才上傳，API Key 不同步。</div>
+      </div>
+      <button type="button" class="btn-sm" id="btn-sync-show" style="display:none">顯示碼</button>
+      <button type="button" class="btn-sm" id="btn-sync">連接</button>
+    </div>
+    <div class="settings-row" id="sync-prev-row" style="display:none">
+      <div class="settings-row-label">
+        <div class="settings-row-title">被取代的版本</div>
+        <div class="settings-row-desc" id="sync-prev-desc"></div>
+      </div>
+      <button type="button" class="btn-sm" id="btn-sync-prev">下載</button>
+    </div>
+  </div>
 
   <div class="settings-card" style="margin-top:24px">
     <div class="settings-header">💾 資料備份</div>
@@ -789,7 +814,7 @@ button:focus-visible,[role="button"]:focus-visible,.pos-main:focus-visible{outli
 var _mem={};
 var store={
   get:function(k){try{var v=localStorage.getItem(k);return v?JSON.parse(v):null}catch(e){return _mem[k]!=null?_mem[k]:null}},
-  set:function(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){_mem[k]=v}}
+  set:function(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){_mem[k]=v} if(store.onset) store.onset(k)}
 };
 
 // ── Config (user-adjustable) ──────────────────────
@@ -2531,7 +2556,7 @@ document.getElementById('btn-copy').addEventListener('click', function(){
   }
 });
 
-// ── Backup / restore（資料只存在這台裝置的 localStorage）──
+// ── Backup / restore ──
 var BACKUP_KEYS=['sepa_positions','sepa_tp_phase','sepa_trade_log','sepa_cfg'];
 document.getElementById('btn-backup').addEventListener('click', function(){
   var data={_app:'sepa-tracker',_version:1,exported:new Date().toISOString()};
@@ -2569,6 +2594,179 @@ document.getElementById('restore-file').addEventListener('change', function(){
   };
   reader.readAsText(file);
 });
+
+// ── 裝置同步 ──────────────────────────────────────
+// 同步碼 → 兩個雜湊：id 用來找資料，key 用來加密，key 不會離開裝置。
+// sepa_sync = {code, etag, sum, at}：etag 是上次同步的雲端版本，sum 是當時的內容；
+// 目前內容和 sum 不同就代表有還沒上傳的修改，所以離線改的、關掉前來不及傳的，下次打開都會補上。
+var SYNC_URL='https://sepa-quote-proxy.vercel.app/api/sync';
+var syncSt=store.get('sepa_sync')||null, syncRun=false, syncAgain=false, syncTimer=null, syncMsg='';
+
+function syncCanon(c){
+  return String(c||'').toUpperCase().replace(/[^0-9A-Z]/g,'').replace(/O/g,'0').replace(/[IL]/g,'1');
+}
+function syncLocal(){
+  var c=store.get('sepa_cfg');
+  return {
+    sepa_positions:store.get('sepa_positions')||[],
+    sepa_tp_phase:store.get('sepa_tp_phase')||{},
+    sepa_trade_log:store.get('sepa_trade_log')||[],
+    sepa_cfg:c?Object.assign({},c,{apiKey:''}):null
+  };
+}
+function syncEmpty(d){ return !d.sepa_positions.length&&!d.sepa_trade_log.length; }
+function syncDesc(d){ return d.sepa_positions.length+' 筆買入、'+d.sepa_trade_log.length+' 筆交易記錄'; }
+function syncHash(text){
+  return crypto.subtle.digest('SHA-256',new TextEncoder().encode(text)).then(function(b){ return new Uint8Array(b); });
+}
+function syncHex(u){ return Array.prototype.map.call(u,function(b){ return ('0'+b.toString(16)).slice(-2); }).join(''); }
+function syncKeys(code){
+  return Promise.all([syncHash('sepa-sync-id:'+code),syncHash('sepa-sync-key:'+code)]).then(function(h){
+    return crypto.subtle.importKey('raw',h[1],'AES-GCM',false,['encrypt','decrypt']).then(function(k){ return {id:syncHex(h[0]),key:k}; });
+  });
+}
+function syncEncrypt(key,obj){
+  var iv=crypto.getRandomValues(new Uint8Array(12));
+  return crypto.subtle.encrypt({name:'AES-GCM',iv:iv},key,new TextEncoder().encode(JSON.stringify(obj))).then(function(ct){
+    var u=new Uint8Array(ct), bin='', i;
+    for(i=0;i<12;i++) bin+=String.fromCharCode(iv[i]);
+    for(i=0;i<u.length;i++) bin+=String.fromCharCode(u[i]);
+    return btoa(bin);
+  });
+}
+function syncDecrypt(key,b64){
+  var bin=atob(b64), u=new Uint8Array(bin.length);
+  for(var i=0;i<bin.length;i++) u[i]=bin.charCodeAt(i);
+  return crypto.subtle.decrypt({name:'AES-GCM',iv:u.slice(0,12)},key,u.slice(12)).then(function(p){
+    var o=JSON.parse(new TextDecoder().decode(p));
+    if(!o||!Array.isArray(o.sepa_positions)||!Array.isArray(o.sepa_trade_log)) throw new Error('bad data');
+    return o;
+  });
+}
+function syncFetch(method,id,body){
+  var opt={method:method,headers:{'X-Sync-Id':id},cache:'no-store'};
+  if(body){ opt.headers['Content-Type']='application/json'; opt.body=JSON.stringify(body); }
+  return Promise.race([fetch(SYNC_URL,opt),new Promise(function(_,no){ setTimeout(function(){ no(new Error('timeout')); },15000); })]);
+}
+// 正在輸入或開著視窗時不能換資料，否則畫面上的舊資料會蓋掉剛下載的新資料
+function syncBusy(){
+  var a=document.activeElement;
+  if(document.querySelector('.modal-overlay.show')) return true;
+  if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA')&&a.id!=='sync-code') return true;
+  return ['f-ticker','f-entry','f-shares','f-stop','f-notes'].some(function(id){ return !!document.getElementById(id).value; });
+}
+function syncSave(){ store.set('sepa_sync',syncSt); }
+function syncRender(){
+  var on=!!syncSt, prev=store.get('sepa_sync_prev'), inp=document.getElementById('sync-code');
+  document.getElementById('sync-status').textContent=syncMsg||(on?(syncSt.at?'已同步 · '+new Date(syncSt.at).toLocaleString():'連接中…'):'未連接，資料只在這台裝置');
+  document.getElementById('btn-sync').textContent=on?'中斷':'連接';
+  document.getElementById('btn-sync-show').style.display=on?'':'none';
+  inp.disabled=on;
+  if(on&&inp.type!=='text'){ inp.value=syncSt.code; }
+  document.getElementById('sync-prev-row').style.display=prev?'':'none';
+  if(prev) document.getElementById('sync-prev-desc').textContent=(prev.from||'')+' · '+syncDesc(prev);
+}
+function syncKeepPrev(d,from){
+  if(syncEmpty(d)) return;
+  store.set('sepa_sync_prev',Object.assign({_app:'sepa-tracker',_version:1,exported:new Date().toISOString(),from:from},d));
+}
+function syncApply(remote,etag){
+  var key=cfg.apiKey;
+  store.onset=null;
+  store.set('sepa_positions',remote.sepa_positions);
+  store.set('sepa_tp_phase',remote.sepa_tp_phase||{});
+  store.set('sepa_trade_log',remote.sepa_trade_log);
+  if(remote.sepa_cfg) store.set('sepa_cfg',Object.assign({},remote.sepa_cfg,{apiKey:key}));
+  syncSt.etag=etag; syncSt.sum=JSON.stringify(syncLocal()); syncSt.at=Date.now(); syncSave();
+  try{ sessionStorage.setItem('sepa_sync_toast','1'); }catch(e){}
+  window.location.reload();
+}
+function syncPush(k,base){
+  var d=syncLocal(), sum=JSON.stringify(d);
+  return syncEncrypt(k.key,d).then(function(data){ return syncFetch('PUT',k.id,{data:data,base:base}); }).then(function(r){
+    if(r.status===409){ syncAgain=true; return; }   // 剛好另一台先寫入，重新比對
+    if(!r.ok) throw new Error('http '+r.status);
+    return r.json().then(function(j){ if(!syncSt) return; syncSt.etag=j.etag; syncSt.sum=sum; syncSt.at=Date.now(); syncSave(); });
+  });
+}
+function syncNow(){
+  if(!syncSt) return;
+  if(syncRun){ syncAgain=true; return; }
+  if(!window.crypto||!crypto.subtle){ syncMsg='⚠️ 這個瀏覽器不支援加密同步'; syncRender(); return; }
+  syncRun=true; syncAgain=false;
+  var code=syncSt.code, later=false;
+  syncKeys(code).then(function(k){
+    return syncFetch('GET',k.id).then(function(r){
+      if(r.status===401) throw new Error('code');
+      if(r.status===404) return null;
+      if(!r.ok) throw new Error('http '+r.status);
+      return r.json();
+    }).then(function(j){
+      if(!syncSt||syncSt.code!==code) return;
+      var local=syncLocal(), dirty=JSON.stringify(local)!==syncSt.sum;
+      if(!j){ if(!syncEmpty(local)) return syncPush(k,null); syncSt.at=Date.now(); syncSave(); return; }
+      if(j.etag===syncSt.etag){ if(dirty) return syncPush(k,j.etag); syncSt.at=Date.now(); syncSave(); return; }
+      return syncDecrypt(k.key,j.data).then(function(remote){
+        if(!syncSt||syncSt.code!==code) return;
+        if(syncBusy()){ later=true; return; }
+        local=syncLocal(); var now=JSON.stringify(local);
+        if(now===JSON.stringify({sepa_positions:remote.sepa_positions,sepa_tp_phase:remote.sepa_tp_phase,sepa_trade_log:remote.sepa_trade_log,sepa_cfg:remote.sepa_cfg})){
+          syncSt.etag=j.etag; syncSt.sum=now; syncSt.at=Date.now(); syncSave(); return;
+        }
+        if(now===syncSt.sum||(!syncSt.etag&&syncEmpty(local))){ syncApply(remote,j.etag); return; }
+        // 兩邊都改過：不猜，讓使用者選；沒被選的那份留在設定頁可以下載
+        if(confirm('兩台裝置都有修改，只能留一份。\n\n雲端：'+syncDesc(remote)+'\n這台：'+syncDesc(local)+'\n\n按「確定」用雲端的，按「取消」用這台的。\n沒選到的那份可以在設定頁下載。')){
+          syncKeepPrev(local,'這台裝置'); syncApply(remote,j.etag); return;
+        }
+        syncKeepPrev(remote,'雲端');
+        return syncPush(k,j.etag);
+      });
+    });
+  }).then(function(){ syncMsg=''; },function(e){
+    syncMsg=e&&e.message==='code'?'⚠️ 同步碼不正確':'⚠️ 暫時無法同步，資料仍在這台裝置，稍後會再試';
+    if(e&&e.message==='code'&&syncSt&&!syncSt.etag){ syncSt=null; try{ localStorage.removeItem('sepa_sync'); }catch(x){} toast('⚠️ 同步碼不正確'); }
+  }).then(function(){
+    syncRun=false; syncRender();
+    if(syncAgain) syncSoon(1000); else if(later) syncSoon(5000);
+  });
+}
+function syncSoon(ms){ clearTimeout(syncTimer); syncTimer=setTimeout(syncNow,ms); }
+
+store.onset=function(k){ if(syncSt&&BACKUP_KEYS.indexOf(k)>=0) syncSoon(800); };
+document.getElementById('btn-sync').addEventListener('click',function(){
+  var inp=document.getElementById('sync-code');
+  if(syncSt){
+    if(!confirm('中斷後這台裝置不再同步，現有資料會留著。要中斷嗎？')) return;
+    syncSt=null; syncMsg=''; try{ localStorage.removeItem('sepa_sync'); }catch(e){}
+    inp.value=''; inp.type='text'; syncRender(); return;
+  }
+  var code=syncCanon(inp.value);
+  if(code.length!==20){ toast('⚠️ 同步碼是 20 個英數字'); return; }
+  inp.blur();
+  syncSt={code:code,etag:null,sum:null,at:0}; syncSave();
+  inp.type='password'; syncMsg='連接中…'; syncRender(); syncMsg=''; syncNow();
+});
+document.getElementById('btn-sync-show').addEventListener('click',function(){
+  var inp=document.getElementById('sync-code'), show=inp.type==='password';
+  inp.type=show?'text':'password';
+  inp.value=show?syncSt.code.replace(/(.{4})(?=.)/g,'$1-'):syncSt.code;
+  this.textContent=show?'隱藏碼':'顯示碼';
+});
+document.getElementById('btn-sync-prev').addEventListener('click',function(){
+  var a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(store.get('sepa_sync_prev'),null,2)],{type:'application/json'}));
+  a.download='sepa-tracker-replaced-'+localToday()+'.json';
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+});
+document.addEventListener('visibilitychange',function(){ if(!document.hidden) syncNow(); });
+window.addEventListener('online',syncNow);
+// 同一個瀏覽器開兩個分頁時，另一頁改了就重新載入，避免用舊資料存檔
+window.addEventListener('storage',function(e){ if(BACKUP_KEYS.indexOf(e.key)>=0&&!syncBusy()) window.location.reload(); });
+setInterval(function(){ if(!document.hidden) syncNow(); },5*60*1000);
+if(syncSt) document.getElementById('sync-code').type='password';
+syncRender();
+try{ if(sessionStorage.getItem('sepa_sync_toast')){ sessionStorage.removeItem('sepa_sync_toast'); toast('✅ 已更新為另一台裝置的最新資料'); } }catch(e){}
+syncNow();
 
 // ── Init ──────────────────────────────────────────
 document.getElementById('f-date').value=localToday();
