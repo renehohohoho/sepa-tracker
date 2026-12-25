@@ -456,7 +456,7 @@ button:focus-visible,[role="button"]:focus-visible,.pos-main:focus-visible{outli
 <!-- Cache buster: forces iOS Safari to reload from network, not disk cache -->
 <script>
 (function(){
-  var VER='4.6';
+  var VER='4.8';
   var stored=sessionStorage.getItem('sepa_ver');
   if(stored!==VER){
     sessionStorage.setItem('sepa_ver',VER);
@@ -1502,7 +1502,7 @@ function renderStats(){
   var realizedPct=realizedCost>0?realized/realizedCost*100:0;
   var totalReturn=pnl+realized;
   var pe=document.getElementById('s-pnl');
-  if(!n){ pe.innerHTML='—'; pe.style.color='var(--muted)'; }
+  if(!n&&!realized){ pe.innerHTML='—'; pe.style.color='var(--muted)'; }
   else if(realized){
     pe.innerHTML='<span style="color:'+pcol(pnl)+'">'+money(pnl)+'</span>'
       +'<div style="font-size:11px;font-family:var(--mono);margin-top:3px;color:'+pcol(realized)+'">'
@@ -1692,6 +1692,7 @@ function renderCard(card, g){
     }
     if(g.notes) detailHtml+='<div class="pos-notes">📝 '+esc(g.notes)+'</div>';
     detailHtml+='<div class="detail-actions">'
+      +'<button type="button" class="btn-sm" data-action="edit-stop" data-ticker="'+tickerAttr+'">📌 調整停損</button>'
       +'<button type="button" class="btn-sm btn-custom" data-action="custom-trade" data-ticker="'+tickerAttr+'">📝 自訂交易</button>'
       +'<button type="button" class="btn-sm danger" data-action="delete-all" data-ticker="'+tickerAttr+'">🗑 清除 '+tickerHtml+' 所有部位</button>'
       +'</div>';
@@ -1744,11 +1745,12 @@ function openTpModal(ticker, phase){
   var curPrice=(prices[ticker]&&prices[ticker].price)||null;
   // Default shares: T1=⅓, T2=½ of remaining (after T1), T3=all remaining
   var defaultShares= phase===1 ? Math.ceil(totalSh/3)
-                   : phase===2 ? Math.ceil(totalSh/2)
+                   : phase===2 ? Math.ceil(totalSh/(curPhase>=1?2:3))   // T1 還沒出就直接 T2，仍是 ⅓
                    : totalSh;
   var newStopPrice= phase===1 ? Math.round(entry*1.02*100)/100
                   : phase===2 ? Math.round(entry*1.20*100)/100
                   : Math.round(entry*1.40*100)/100;
+  newStopPrice=Math.max(newStopPrice,group.avgStop);
   var phaseCol= phase===1?'var(--amber)': phase===2?'var(--grn2)':'var(--green)';
   var phaseLabel= phase===1?'T1 出 ⅓': phase===2?'T2 再出 ⅓':'T3 清倉';
 
@@ -1795,7 +1797,7 @@ function openTpModal(ticker, phase){
       preview.style.display='block';
       preview.innerHTML=
         '賣出 <strong style="color:var(--text)">'+sh+' 股</strong> @ <strong style="color:var(--text)">$'+f2(pr,2)+'</strong><br>'
-        +'實現損益：<strong style="color:'+(pnl>=0?'var(--green)':'var(--red)')+'">$'+f2(pnl,2)+'</strong> (+'+pct+'%)<br>'
+        +'實現損益：<strong style="color:'+(pnl>=0?'var(--green)':'var(--red)')+'">$'+f2(pnl,2)+'</strong> ('+(pnl>=0?'+':'')+pct+'%)<br>'
         +'剩餘持倉：<strong style="color:var(--text)">'+rem+' 股</strong>';
     } else {
       preview.style.display='none';
@@ -1863,6 +1865,7 @@ function executeTpAction(ticker, phase, sellShares, sellPrice){
   var newStop= phase===1 ? Math.round(entry*1.02*100)/100
              : phase===2 ? Math.round(entry*1.20*100)/100
              : Math.round(entry*1.40*100)/100;
+  newStop=Math.max(newStop,group.avgStop);   // 手動調高過的停損不能被分批止盈拉回來
 
   var remaining=lots.filter(function(l){return l.ticker===ticker;});
   if(remaining.length>0){
@@ -1879,7 +1882,7 @@ function executeTpAction(ticker, phase, sellShares, sellPrice){
     date:localToday(),
     action:'SELL_T'+phase,
     shares:sellShares, price:sellPrice,
-    entry:entry,
+    entry:entry, entryDate:group.firstDate,
     pnl:Math.round(sellShares*(sellPrice-entry)*100)/100,
     pct:Math.round((sellPrice-entry)/entry*10000)/100
   });
@@ -1895,6 +1898,22 @@ function executeTpAction(ticker, phase, sellShares, sellPrice){
   } else {
     toast('✅ T'+phase+' 完成 · 賣 '+sellShares+' 股 @ $'+f2(sellPrice,2)+' · 停損→$'+f2(newStop,2)+' · 剩 '+remaining.reduce(function(s,l){return s+l.shares;},0)+' 股');
   }
+}
+
+// ── 調整停損（整檔所有批次套用同一個價位）──────────
+function editStop(ticker){
+  var group=getGroups().find(function(g){return g.ticker===ticker;});
+  if(!group){ toast('⚠️ 找不到持倉'); return; }
+  var name=ticker, cur=(prices[ticker]&&prices[ticker].price)||null;
+  var raw=prompt(name+' 新的停損價（目前均停 $'+f2(group.avgStop,2)+(cur?'，現價 $'+f2(cur,2):'')+'）\n會套用到這檔所有買入批次', f2(group.avgStop,2));
+  if(raw===null) return;
+  var stop=Math.round(pnv(raw)*100)/100;
+  if(!(stop>0)){ toast('⚠️ 請輸入有效的停損價'); return; }
+  if(cur&&stop>=cur){ toast('⚠️ 停損價必須低於現價 $'+f2(cur,2)); return; }
+  if(stop<group.avgStop-0.005&&!confirm('新停損 $'+f2(stop,2)+' 比目前低，會放大這筆的風險。確定要下移嗎？')) return;
+  lots.forEach(function(l){ if(l.ticker===ticker) l.stop=stop; });
+  saveLots(); renderAll();
+  toast('✅ '+name+' 停損已改為 $'+f2(stop,2));
 }
 
 // ── Custom Trade Modal ────────────────────────────
@@ -1985,7 +2004,7 @@ function executeCustomTrade(ticker,mode,shares,price,date,notes){
     var pnl=Math.round(shares*(price-entry)*100)/100;
     tradeLog.unshift({
       id:uid(),ticker:ticker,date:date,action:'SELL_CUSTOM',
-      shares:shares,price:price,entry:entry,
+      shares:shares,price:price,entry:entry,entryDate:group.firstDate,
       pnl:pnl,pct:Math.round((price-entry)/entry*10000)/100,
       notes:notes||''
     });
@@ -2245,6 +2264,8 @@ document.getElementById('pos-wrap').addEventListener('click', function(e){
       toast('🗑 '+ticker+' 所有部位已清除');
     } else if(action==='custom-trade'){
       openCustomTradeModal(ticker);
+    } else if(action==='edit-stop'){
+      editStop(ticker);
     }
     return;
   }
@@ -2331,6 +2352,14 @@ document.getElementById('btn-export').addEventListener('click', function(){
            ph===2?'T1+T2已執行（已出⅔，停損移至+20%）':'全數已出';
   };
 
+  var exportTrade = function(t){
+    return {date:t.date, action:actionLabel(t.action),
+            shares:t.shares, price:t.price,
+            entry_price:t.entry||null, entry_date:t.entryDate||null,
+            realized_pnl:t.pnl, pnl_pct:t.pct,
+            notes:t.notes||null};
+  };
+
   var positions = groups.map(function(g){
     var ph = tpPhase[g.ticker]||0;
     var tickerTrades = tradeLog.filter(function(t){return t.ticker===g.ticker;});
@@ -2363,12 +2392,25 @@ document.getElementById('btn-export').addEventListener('click', function(){
         return {date:l.date, shares:l.shares, entry_price:l.entry,
                 stop_price:l.stop, notes:l.notes||null};
       }),
-      trade_history: tickerTrades.map(function(t){
-        return {date:t.date, action:actionLabel(t.action),
-                shares:t.shares, price:t.price,
-                realized_pnl:t.pnl, pnl_pct:t.pct,
-                notes:t.notes||null};
-      })
+      trade_history: tickerTrades.map(exportTrade)
+    };
+  });
+
+  // 已清倉的股票另外列：少了它們，績效報告的勝率只看得到還在手上的部位
+  var held = {}, closedMap = {};
+  groups.forEach(function(g){ held[g.ticker]=1; });
+  tradeLog.forEach(function(t){
+    if(held[t.ticker]) return;
+    (closedMap[t.ticker]=closedMap[t.ticker]||[]).push(t);
+  });
+  var closedPositions = Object.keys(closedMap).sort().map(function(ticker){
+    var trades = closedMap[ticker];
+    return {
+      ticker:        ticker,
+      realized_pnl: Math.round(trades.reduce(function(s,t){
+        return t.action.indexOf('SELL')===0?s+t.pnl:s;
+      },0)*100)/100,
+      trade_history: trades.map(exportTrade)
     };
   });
 
@@ -2393,7 +2435,8 @@ document.getElementById('btn-export').addEventListener('click', function(){
       unrealized_pnl:    Math.round((totalValue-totalCost)*100)/100,
       total_realized_pnl: Math.round(totalRealized*100)/100
     },
-    positions: positions
+    positions: positions,
+    closed_positions: closedPositions
   };
 
   document.getElementById('modal-json').textContent = JSON.stringify(exportData, null, 2);

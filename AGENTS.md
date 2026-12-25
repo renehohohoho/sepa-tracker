@@ -18,6 +18,8 @@ The code is written in ES5 style (`var`, `function`, promise chains) for old iOS
 
 Do not reintroduce public CORS proxies (corsproxy.io, allorigins) — they stopped working for anonymous use in 2026.
 
+**Export** (📋): the screener repo's agent and performance report read this JSON from a GitHub secret. `closed_positions` lists tickers no longer held; keep it, or closed losers disappear from the win rate. The TP phase must be cleared whenever a ticker's last lot goes, and executing a TP never lowers a stop that is already higher.
+
 ## Conventions
 
 - Bump `VER` in the cache-buster script in `<head>` when shipping a change, so iOS Safari reloads from the network.
